@@ -43,15 +43,15 @@ class DirectVoiceAgent:
     async def _run_call(self, ctx: JobContext):
         await ctx.connect(auto_subscribe=True)
         self.room = ctx.room
-        logger.info(f"Room joined: {ctx.room.name}")
+        logger.info("Room joined")
 
         # Get caller phone from metadata
         metadata = json.loads(ctx.job.metadata or "{}")
         self.current_phone = metadata.get("phone_number", "5551234567")
-        logger.info(f"Call from: {self.current_phone}")
+        logger.info("Call started")
 
         user = await self._wait_participant(ctx)
-        logger.info(f"Customer connected: {user.identity}")
+        logger.info("Customer connected")
 
         # Publish agent's voice track
         self.audio_source = rtc.AudioSource(24000, 1)
@@ -176,12 +176,12 @@ class DirectVoiceAgent:
 
             # === FILTER NOISE & NON-QUESTIONS ===
             if len(text) < 4:
-                logger.info(f"Too short, ignored: '{text}'")
+                logger.info("Short transcription ignored")
                 return
 
             noise = {'um', 'uh', 'ah', 'hello', 'hi', 'hey', 'yes', 'no', 'okay', 'you'}
             if text.lower().strip('.,!?') in noise:
-                logger.info(f"Noise word ignored: '{text}'")
+                logger.info("Noise ignored")
                 return
 
             question_words = {
@@ -191,12 +191,12 @@ class DirectVoiceAgent:
             }
             words = set(text.lower().split())
             if not (words & question_words or text.endswith('?') or len(words) >= 3):
-                logger.info(f"Not a real question, ignored: '{text}'")
+                logger.info("Non-question ignored")
                 return
 
-            logger.info(f"CUSTOMER: {text}")
+            logger.info("Question received")
             reply = await self._get_reply(text)
-            logger.info(f"MAYA: {reply}")
+            logger.info("Reply generated")
             await self.speak(reply)
 
         except Exception as e:
@@ -206,7 +206,9 @@ class DirectVoiceAgent:
             self.is_processing = False
 
     async def _get_reply(self, question: str) -> str:
-        logger.info(f"Customer: {question}")
+        known = self.db.get_answer(question)
+        if known is not None:
+            return known
         reply = await self._get_intelligent_llm_reply(question)
 
         # ONLY escalate if Maya says one of these EXACT natural phrases
@@ -218,7 +220,7 @@ class DirectVoiceAgent:
             "check with my supervisor",
             "i'll find out"
         ]):
-            logger.warning(f"ESCALATING → Maya doesn't know: {question}")
+            logger.info("Escalating question to supervisor")
             customer = self.db.get_or_create_customer(self.current_phone, "Customer")
             self.db.create_help_request(question, customer['id'], self.current_phone)
             return "Hold on one sec — let me check that for you with my supervisor!"
@@ -272,7 +274,7 @@ Reply as Maya:"""
         if not self.audio_source:
             return
         try:
-            logger.info(f"TTS → {text[:80]}{'...' if len(text)>80 else ''}")
+            logger.info("Synthesizing reply")
             async with aiohttp.ClientSession() as session:
                 async with session.post(
                     "https://api.groq.com/openai/v1/audio/speech",
@@ -334,7 +336,7 @@ Reply as Maya:"""
                             customer = self.db.get_or_create_customer(self.current_phone)
                             if req['caller_id'] == customer['id']:
                                 answer = req['supervisor_answer']
-                                logger.info(f"SUPERVISOR ANSWER → {answer}")
+                                logger.info("Delivering approved answer")
                                 await self.speak(f"Oh my gosh, great news! My supervisor says: {answer}")
                                 with self.db._get_connection() as conn:
                                     conn.execute("UPDATE help_requests SET status = 'delivered' WHERE id = ?", (req['id'],))

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maya | Human-in-the-loop AI Supervisor</title><link rel="stylesheet" href="{{ url_for('static', filename='hosted.css') }}"><script defer src="{{ url_for('static', filename='hosted.js') }}"></script></head>
+<body><header><div class="wrap top"><div class="brand">GLAMOUR SALON <span> / </span> MAYA</div><a href="https://github.com/lakshyadevjani/human-in-the-loop-ai-supervisor">Source code</a></div></header>
+<main class="wrap"><div class="intro"><div><p class="eyebrow">HUMAN-IN-THE-LOOP AI SUPERVISOR</p><h1>When Maya needs help.</h1><p>Try the salon receptionist's knowledge, escalation and supervisor approval workflow.</p></div><button id="reset" disabled>Reset session</button></div>
+<div class="notice">Interactive text lab using the real Flask and SQLite workflow. Fictional questions only; no microphone, live AI provider, calls or SMS. Each visitor has a separate temporary database.</div>
+<p id="status" role="status">Starting your session…</p>
+<section class="metrics"><div><small>Pending review</small><strong id="pending-count">0</strong></div><div><small>Resolved</small><strong id="resolved-count">0</strong></div><div><small>Knowledge entries</small><strong id="knowledge-count">0</strong></div></section>
+<section class="panels"><article><h2>Caller conversation</h2><label for="scenario">Choose a fictional question</label><div class="ask"><select id="scenario">{% for key, item in scenarios.items() %}<option value="{{ key }}">{{ item[0] }}</option>{% endfor %}</select><button id="ask" disabled>Ask Maya</button></div><p class="hint">Try a bridal trial question, approve it, then ask it again.</p><div id="conversation" aria-live="polite" class="conversation empty">No questions yet.</div></article>
+<article><h2>Supervisor queue</h2><p class="hint">Review the request and its proposed fictional response before approval.</p><div id="queue" class="empty">No pending requests.</div></article></section>
+<section class="panels secondary"><article><h2>Resolution history</h2><div id="history" class="empty">No resolved requests.</div></article><article><h2>Knowledge base</h2><div id="knowledge" class="knowledge"></div></article></section>
+<footer>Original local voice mode uses LiveKit, Groq and FFmpeg with operator-supplied credentials. This public lab does not connect to those services.</footer></main></body></html>

@@ -1,0 +1,23 @@
+name: Supervisor tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-hosted.txt pytest==9.2.0
+      - run: python -m pytest -q
+      - run: python -m compileall -q agent database web final_solution.py get_token_only.py
+      - name: Start deployed entrypoint and check health
+        run: |
+          gunicorn --workers 1 --threads 2 --bind 127.0.0.1:5000 'web.hosted:create_app()' &
+          pid=$!
+          trap 'kill "$pid"' EXIT
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:5000/health

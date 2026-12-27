@@ -1,4 +1,5 @@
-from flask import Flask, render_template, request, jsonify, redirect, url_for
+from flask import Flask, render_template, request, jsonify, redirect, url_for, abort, Response
+from secrets import compare_digest
 import logging
 import sys
 import os
@@ -7,7 +8,6 @@ from datetime import datetime
 # Add parent directory to path so imports work when run from web/ subdirectory
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.db import Database
-from config import Config
 
 logger = logging.getLogger(__name__)
 
@@ -15,44 +15,33 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__, template_folder=os.path.join(os.path.dirname(__file__), '..', 'supervisor', 'templates'))
 db = Database()
 
-def simulate_sms_callback(phone_number: str, question: str, answer: str) -> dict:
-    """Simulate sending SMS callback to customer"""
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
-    # Handle None phone_number
-    phone_display = phone_number if phone_number else "Unknown"
-    question_display = (question or "")[:55]
-    answer_display = (answer or "")[:55]
-    
-    sms_message = f"""
-    ╔═══════════════════════════════════════════════════════════╗
-    ║                    📱 SMS CALLBACK                         ║
-    ╠═══════════════════════════════════════════════════════════╣
-    ║ To: {phone_display:<53} ║
-    ║ Time: {timestamp:<48} ║
-    ╠═══════════════════════════════════════════════════════════╣
-    ║ Original Question:                                        ║
-    ║ "{question_display}"
-    ║                                                            ║
-    ║ Supervisor's Answer:                                      ║
-    ║ "{answer_display}"
-    ╚═══════════════════════════════════════════════════════════╝
-    """
-    
-    logger.info(sms_message)
-    print(sms_message)
-    
-    return {
-        'status': 'success',
-        'message': f'SMS sent to {phone_display}',
-        'phone_number': phone_display,
-        'timestamp': timestamp
-    }
+# This private dashboard is only for the local voice operator.
+app.config.update(MAX_CONTENT_LENGTH=16384, TRUSTED_HOSTS=["localhost", "127.0.0.1", "[::1]"])
 
-def has_kb_answer(question: str) -> bool:
-    """Let the agent decide — always return False for dashboard (show all escalated questions)"""
-    return False
-        
+@app.before_request
+def protect_local_dashboard():
+    if request.remote_addr not in {"127.0.0.1", "::1"}:
+        abort(403)
+    password = os.environ.get("SUPERVISOR_PASSWORD", "")
+    if len(password) < 16:
+        return Response("Set SUPERVISOR_PASSWORD (at least 16 characters) before using the local dashboard.", 503)
+    auth = request.authorization
+    if not auth or not compare_digest((auth.username or "").encode(), b"supervisor") or not compare_digest((auth.password or "").encode(), password.encode()):
+        return Response("Authentication required", 401, {"WWW-Authenticate": 'Basic realm="Local supervisor"'})
+    if request.method == "POST" and request.headers.get("Origin") != request.host_url.rstrip("/"):
+        abort(403)
+
+@app.after_request
+def local_headers(response):
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+def simulate_sms_callback(phone_number, question, answer):
+    """Preview only; never dispatch or log customer content."""
+    return {"status": "simulated", "message": "Callback preview only; no SMS sent."}
+
 @app.route('/')
 def dashboard():
     """Main supervisor dashboard"""
@@ -81,8 +70,8 @@ def dashboard():
                              knowledge_base=knowledge_base,
                              app_name='Glamour Salon Supervisor')
     except Exception as e:
-        logger.error(f"Error in dashboard: {e}", exc_info=True)
-        return render_template('error.html', error=f'Error loading dashboard: {str(e)}'), 500
+        logger.error("Local dashboard operation failed")
+        return render_template('error.html', error='Error loading dashboard'), 500
 
 @app.route('/request/<request_id>', methods=['GET', 'POST'])
 def request_detail(request_id):
@@ -91,26 +80,12 @@ def request_detail(request_id):
         # Handle POST
         if request.method == 'POST':
             answer = request.form.get('answer')
-            if not answer:
+            if not answer or not answer.strip() or len(answer) > 4000:
                 return render_template('error.html', error='Answer cannot be empty'), 400
             
-            # Resolve the request
-            db.resolve_request(request_id, answer)
-            
-            # Get the question and add to knowledge base
-            all_reqs = db.get_all_requests()
-            req_data = next((r for r in all_reqs if r['id'] == request_id), None)
-            if req_data:
-                db.add_knowledge(req_data['question'], answer)
-                
-                # 📱 Send SMS callback to customer
-                phone_number = req_data.get('phone_number', 'Unknown')
-                question = req_data.get('question', '')
-                sms_result = simulate_sms_callback(phone_number, question, answer)
-                logger.info(f"📤 SMS Callback: {sms_result}")
-            
-            logger.info(f"✅ Request {request_id} answered: {answer}")
-            
+            if not db.resolve_request(request_id, answer):
+                return render_template('error.html', error='Request is no longer pending'), 409
+
             # Redirect back to dashboard
             return redirect(url_for('dashboard'))
         
@@ -125,8 +100,8 @@ def request_detail(request_id):
                              request=help_request,
                              app_name='Glamour Salon Supervisor')
     except Exception as e:
-        logger.error(f"Error in request_detail {request_id}: {e}", exc_info=True)
-        return render_template('error.html', error=f'Error: {str(e)}'), 500
+        logger.error("Local dashboard operation failed")
+        return render_template('error.html', error='Internal error'), 500
 
 @app.route('/api/requests', methods=['GET'])
 def get_requests():
@@ -135,39 +110,24 @@ def get_requests():
         pending = db.get_pending_requests()
         return jsonify([dict(r) for r in pending])
     except Exception as e:
-        logger.error(f"Error in get_requests: {e}", exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        logger.error("Local dashboard operation failed")
+        return jsonify({'error': 'Internal error'}), 500
 
 @app.route('/api/requests/<request_id>/answer', methods=['POST'])
 def answer_request(request_id):
     """API endpoint to answer a request"""
     try:
-        data = request.get_json()
-        answer = data.get('answer')
-        
-        if not answer:
-            return jsonify({'error': 'Answer is required'}), 400
-        
-        # Resolve the request
-        db.resolve_request(request_id, answer)
-        
-        # Get the question for this request
-        all_reqs = db.get_all_requests()
-        req_data = next((r for r in all_reqs if r['id'] == request_id), None)
-        if req_data:
-            db.add_knowledge(req_data['question'], answer)
-            
-            # 📱 Send SMS callback to customer
-            phone_number = req_data.get('phone_number', 'Unknown')
-            sms_result = simulate_sms_callback(phone_number, req_data['question'], answer)
-            logger.info(f"📤 SMS Callback: {sms_result}")
-        
-        logger.info(f"✅ Request {request_id} answered: {answer}")
-        return jsonify({'status': 'success', 'sms': sms_result if req_data else None})
-        
+        data = request.get_json(silent=True)
+        answer = data.get("answer") if isinstance(data, dict) else None
+        if not isinstance(answer, str) or not answer.strip() or len(answer) > 4000:
+            return jsonify({"error": "A non-empty answer of at most 4000 characters is required"}), 400
+        if not db.resolve_request(request_id, answer):
+            return jsonify({"error": "Request is no longer pending"}), 409
+        return jsonify({"status": "success", "sms": simulate_sms_callback(None, None, None)})
+
     except Exception as e:
-        logger.error(f"Error answering request: {e}", exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        logger.error("Local dashboard operation failed")
+        return jsonify({'error': 'Internal error'}), 500
 
 @app.route('/api/knowledge', methods=['GET'])
 def get_knowledge():
@@ -176,8 +136,8 @@ def get_knowledge():
         kb = db.get_knowledge_base()
         return jsonify([{'question': q, 'answer': a} for q, a in kb.items()])
     except Exception as e:
-        logger.error(f"Error in get_knowledge: {e}", exc_info=True)
-        return jsonify({'error': str(e)}), 500
+        logger.error("Local dashboard operation failed")
+        return jsonify({'error': 'Internal error'}), 500
 
 @app.route('/history')
 def history():
@@ -216,8 +176,8 @@ def history():
                              stats=stats,
                              app_name='Glamour Salon Supervisor')
     except Exception as e:
-        logger.error(f"Error in history route: {e}", exc_info=True)
-        return render_template('error.html', error=f'Error: {str(e)}'), 500
+        logger.error("Local dashboard operation failed")
+        return render_template('error.html', error='Internal error'), 500
 
 @app.route('/api/history')
 def get_history():
@@ -234,33 +194,14 @@ def get_history():
             'pending': pending
         })
     except Exception as e:
-        logger.error(f"Error in history API: {e}", exc_info=True)
-        return jsonify({'error': str(e)}), 500
-
-@app.route('/debug/kb-check', methods=['POST'])
-def debug_kb_check():
-    """Debug endpoint to check if a question is in KB"""
-    try:
-        data = request.get_json()
-        question = data.get('question', '')
-        
-        in_kb = has_kb_answer(question)
-        direct_answer = db.get_answer(question.lower())
-        
-        return jsonify({
-            'question': question,
-            'in_kb': in_kb,
-            'direct_answer': direct_answer,
-            'kb_entries': db.get_knowledge_base()
-        })
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        logger.error("Local dashboard operation failed")
+        return jsonify({'error': 'Internal error'}), 500
 
 def run_web_server():
     """Run the web server"""
     logging.basicConfig(level=logging.INFO)
     logger.info("🌐 Starting supervisor dashboard on http://localhost:5000")
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    app.run(host='127.0.0.1', port=5000, debug=False)
 
 if __name__ == '__main__':
     run_web_server()

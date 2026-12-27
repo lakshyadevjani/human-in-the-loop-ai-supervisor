@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: lakshya-ai-supervisor
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: python -m pip install -r requirements-hosted.txt
+    startCommand: gunicorn --workers 1 --threads 2 --timeout 60 --bind 0.0.0.0:$PORT 'web.hosted:create_app()'
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.12
+      - key: SUPERVISOR_PUBLIC_ORIGIN
+        value: https://lakshya-ai-supervisor.onrender.com

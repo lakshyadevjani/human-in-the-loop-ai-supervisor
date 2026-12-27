@@ -2,6 +2,19 @@
 
 An intelligent voice agent system for Glamour Salon that escalates complex questions to human supervisors in real-time.
 
+## Public interactive lab
+
+[Open the hosted supervisor](https://lakshya-ai-supervisor.onrender.com/) (Render free service may cold-start).
+
+The hosted Flask application runs the actual SQLite escalation and learning engine in isolated, temporary guest databases. Ask a known salon FAQ, ask an unknown preset (e.g. bridal trials), inspect and approve its proposed fictional answer, then repeat the question to see it answered from the knowledge base. Reset clears your session. Sessions expire after 30 minutes of inactivity and are lost on restart. No arbitrary input, real customer information, provider connections, audio or SMS are accepted. This is **not** a live AI voice call.
+
+Run this version locally (Python 3.12):
+```bash
+python -m pip install -r requirements-hosted.txt
+python -m flask --app web.hosted:create_app run --host 127.0.0.1 --port 5000
+```
+Open http://127.0.0.1:5000. Tests: `python -m pip install pytest==9.2.0`, then `python -m pytest -q`. Render uses one worker so guest state remains process-local. The provider-backed local voice agent is separate; current automated tests do not make real calls or validate external credentials.
+
 ## 🌟 Features
 
 - **Voice AI Agent**: Answers customer questions via LiveKit voice calls
@@ -67,12 +80,14 @@ sudo apt install ffmpeg
 python final_solution.py
 ```
 
-**Terminal 2 - Supervisor Dashboard:**
+**Terminal 2 - private Supervisor Dashboard:**
+
+Set a strong unique password (at least 16 characters) in this terminal. Bash: `read -rsp "Supervisor password: " SUPERVISOR_PASSWORD; export SUPERVISOR_PASSWORD`. In Windows PowerShell: `$env:SUPERVISOR_PASSWORD = Read-Host "Supervisor password"` (input is visible in older PowerShell; enter privately). Then run:
 ```bash
 python web/dashboard.py
 ```
 
-**Access Dashboard:** http://localhost:5000
+**Access Dashboard:** http://localhost:5000 — username `supervisor`, password as set above. Loopback-only; do not expose this dashboard or the real SQLite file to the internet. JSON approval clients must supply the matching Origin header.
 
 ---
 
@@ -92,7 +107,7 @@ python web/dashboard.py
 4. Supervisor answers in dashboard
    → Answer added to knowledge base
    → If customer still on call: Agent delivers answer immediately
-   → SMS notification sent (simulated in console)
+   → Callback preview only; no SMS sent
 
 5. Next caller asks same question
    → Agent now knows the answer! ✅
@@ -284,22 +299,11 @@ python final_solution.py
 
 ---
 
-## 🚀 Production Deployment
+## Deployment boundary
 
-### Recommended Stack
-- **Hosting**: Railway, Heroku, or AWS
-- **Database**: PostgreSQL (replace SQLite)
-- **Voice**: LiveKit Cloud (already configured)
-- **Monitoring**: Sentry for error tracking
+The included `render.yaml` deploys **only** the fictional public lab. Do not deploy `web.dashboard`, the voice agent, customer databases, or credentials publicly. For a real production voice system, additional provider integration tests, access controls, consent, persistence, retention and delivery guarantees are required.
 
-### Environment Variables for Production
-```env
-DATABASE_URL=postgresql://...
-LIVEKIT_URL=wss://prod.livekit.cloud
-SENTRY_DSN=https://...
-```
-
----
+--- 
 
 ## 📝 License
 
@@ -310,7 +314,7 @@ MIT License - feel free to use for your own projects!
 ## 🤝 Contributing
 
 Pull requests welcome! Areas for improvement:
-- Add authentication to dashboard
+- Extend local operator authentication for multi-user production use
 - Support multiple languages
 - Integrate real SMS (Twilio)
 - Add analytics dashboard
